@@ -1,0 +1,394 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: EKS App Infrastructure
+
+# EKS Cluster SG is automatically created by eksctl,
+# attach the neccesary inbound rule to the SG,
+# so that EKS Cluster can receive the traffic from ALB
+
+Parameters:
+  System:
+    Type: String
+    Default: test
+
+Resources:
+# ------------------------------------------------------------#
+# VPC・Subnet
+# ------------------------------------------------------------# 
+  VPC:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.0.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags:
+      - Key: Name
+        Value: !Sub ${System}-vpc      
+
+# public
+  PublicSubnet1:
+    Type: AWS::EC2::Subnet
+    Properties:
+      AvailabilityZone: us-west-2a
+      CidrBlock: 10.0.0.0/24
+      VpcId: !Ref VPC
+      Tags:
+      - Key: Name
+        Value: !Sub ${System}-public-subnet-alb-1   
+      - Key:  kubernetes.io/role/elb
+        Value: 1
+
+  PublicSubnet2:
+    Type: AWS::EC2::Subnet
+    Properties:
+      AvailabilityZone: us-west-2b
+      CidrBlock: 10.0.1.0/24
+      VpcId: !Ref VPC
+      Tags:
+      - Key: Name
+        Value: !Sub ${System}-public-subnet-alb-2
+      - Key:  kubernetes.io/role/elb
+        Value: 1
+
+  PublicSubnet3:
+    Type: AWS::EC2::Subnet
+    Properties:
+      AvailabilityZone: us-west-2a
+      CidrBlock: 10.0.2.0/24
+      VpcId: !Ref VPC
+      Tags:
+      - Key: Name
+        Value: !Sub ${System}-public-subnet-nat-gateway          
+
+# private
+  PrivateSubnet1:
+    Type: AWS::EC2::Subnet
+    Properties:
+      AvailabilityZone: us-west-2a
+      CidrBlock: 10.0.3.0/24
+      VpcId: !Ref VPC
+      Tags:
+      - Key: Name
+        Value: !Sub ${System}-private-subnet-eks-1      
+
+  PrivateSubnet2:
+    Type: AWS::EC2::Subnet
+    Properties:
+      AvailabilityZone: us-west-2b
+      CidrBlock: 10.0.4.0/24
+      VpcId: !Ref VPC
+      Tags:
+      - Key: Name
+        Value: !Sub ${System}-private-subnet-eks-2        
+
+  PrivateSubnet3:
+    Type: AWS::EC2::Subnet
+    Properties:
+      AvailabilityZone: us-west-2a
+      CidrBlock: 10.0.5.0/24
+      VpcId: !Ref VPC
+      Tags:
+      - Key: Name
+        Value: !Sub ${System}-private-subnet-bastion-ec2
+
+
+
+# ------------------------------------------------------------#
+# Internet Gateway
+# ------------------------------------------------------------# 
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags: 
+        - Key: Name
+          Value: !Sub ${System}-igw
+
+# attch to internet gateway
+  InternetGatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      InternetGatewayId: !Ref InternetGateway
+      VpcId: !Ref VPC
+
+# ------------------------------------------------------------#
+# Route Table
+# ------------------------------------------------------------# 
+# public
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref VPC
+      Tags:
+      - Key: Name
+        Value: !Sub ${System}-public-route-table      
+
+  PublicRouteTableRoute:
+    Type: AWS::EC2::Route
+    Properties:
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+      RouteTableId: !Ref PublicRouteTable
+
+  PublicRtAssociation1:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      SubnetId: !Ref PublicSubnet1
+
+  PublicRtAssociation2:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      SubnetId: !Ref PublicSubnet2
+
+  PublicRtAssociation3:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      SubnetId: !Ref PublicSubnet3
+
+# private
+  PrivateRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref VPC
+      Tags:
+      - Key: Name
+        Value: !Sub ${System}-private-route-table                
+
+  PrivateRouteTableRoute:
+    Type: AWS::EC2::Route
+    Properties:
+      RouteTableId:
+        Ref: PrivateRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      NatGatewayId: !Ref NatGateway
+
+  PrivateRtAssociation1:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      RouteTableId: !Ref PrivateRouteTable
+      SubnetId: !Ref PrivateSubnet1
+
+  PrivateRtAssociation2:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      RouteTableId: !Ref PrivateRouteTable
+      SubnetId: !Ref PrivateSubnet2
+
+  PrivateRtAssociation3:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      RouteTableId: !Ref PrivateRouteTable
+      SubnetId: !Ref PrivateSubnet3
+
+
+
+# ------------------------------------------------------------#
+# Security Group
+# ------------------------------------------------------------# 
+  ALBSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Security group for ALB
+      GroupName: !Sub ${System}-alb-sg
+      VpcId: !Ref VPC
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+
+  EKSControlPlaneSG:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: eks control plane sg
+      GroupName: eks-control-plane-sg
+      SecurityGroupIngress:
+        - FromPort: 443
+          IpProtocol: tcp
+          SourceSecurityGroupId: !Ref BastionEC2SG
+          ToPort: 443   
+      VpcId: !Ref VPC
+
+  BastionEC2SG:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: bastion ec2 sg
+      GroupName: bastion-ec2-sg      
+      VpcId: !Ref VPC
+
+# ------------------------------------------------------------#
+# Nat Gateway
+# ------------------------------------------------------------# 
+# elastic ip for nat gateway
+  ElasticIPForNatGateway:
+    Type: 'AWS::EC2::EIP'
+    Properties:
+      Domain: !Ref VPC
+
+  NatGateway:
+    Type: 'AWS::EC2::NatGateway'
+    Properties:
+      AllocationId: !GetAtt ElasticIPForNatGateway.AllocationId
+      SubnetId: !Ref PublicSubnet3
+      Tags:
+        - Key: Name
+          Value: !Sub '${System}-public-nat-gateway'
+
+# ------------------------------------------------------------#
+# ECR 
+# ------------------------------------------------------------# 
+  ECRDockerImage:
+    Type: 'AWS::ECR::Repository'
+    Properties:
+      RepositoryName: !Sub ${System}-ecr
+      EmptyOnDelete: false
+      EncryptionConfiguration:
+        EncryptionType: KMS
+      ImageScanningConfiguration:
+        ScanOnPush: true
+
+# ------------------------------------------------------------#
+# EC2 IAM Role
+# ------------------------------------------------------------# 
+  EC2IAMRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub ${System}-ssm-role
+      AssumeRolePolicyDocument:
+        Version: 2012-10-17
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service:
+                - ec2.amazonaws.com
+            Action:
+              - sts:AssumeRole
+      Path: /
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AdministratorAccess
+
+# ------------------------------------------------------------#
+# EC2 Instance Profile
+# ------------------------------------------------------------# 
+  EC2InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Path: /
+      Roles:
+        - Ref: EC2IAMRole
+      InstanceProfileName: !Sub ${System}-ec2-instance-profile
+      
+# ------------------------------------------------------------#
+# EC2 Instance
+# ------------------------------------------------------------#       
+  EC2Instance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Sub '{{resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-6.1-x86_64}}'
+      InstanceType: t2.micro
+      SubnetId: !Ref PrivateSubnet3
+      SecurityGroupIds:
+        - !Ref BastionEC2SG
+      IamInstanceProfile: !Ref EC2InstanceProfile
+      Tags:
+        - Key: Name
+          Value: !Sub ${System}-bastion-ec2
+      UserData: # check the result at /var/log/cloud-init-output.log
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -ex
+          # Update packages
+          sudo dnf update -y
+
+          # Install kubectl
+          curl -LO "https://dl.k8s.io/release/$(curl -L -s https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
+          chmod +x kubectl
+          sudo mv kubectl /usr/local/bin/
+
+          # Install eksctl
+          ARCH=amd64
+          PLATFORM=$(uname -s)_$ARCH
+          curl -sLO "https://github.com/eksctl-io/eksctl/releases/latest/download/eksctl_$PLATFORM.tar.gz"
+          tar -xzf eksctl_$PLATFORM.tar.gz -C /tmp
+          sudo mv /tmp/eksctl /usr/local/bin
+
+          # Install helm
+          curl https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+
+          # Install Docker
+          sudo yum install -y docker
+          sudo systemctl start docker
+          sudo systemctl enable docker
+          sudo usermod -a -G docker ec2-user
+
+          # Verify installations and save to file
+          echo "=== Tool Versions ===" > /home/ec2-user/tool-versions.txt
+          echo "Date: $(date)" >> /home/ec2-user/tool-versions.txt
+          echo "" >> /home/ec2-user/tool-versions.txt
+          
+          echo "kubectl version:" >> /home/ec2-user/tool-versions.txt
+          kubectl version --client >> /home/ec2-user/tool-versions.txt 2>&1
+          echo "" >> /home/ec2-user/tool-versions.txt
+          
+          echo "eksctl version:" >> /home/ec2-user/tool-versions.txt
+          eksctl version >> /home/ec2-user/tool-versions.txt 2>&1
+          echo "" >> /home/ec2-user/tool-versions.txt
+          
+          echo "helm version:" >> /home/ec2-user/tool-versions.txt
+          helm version >> /home/ec2-user/tool-versions.txt 2>&1
+          echo "" >> /home/ec2-user/tool-versions.txt
+          
+          echo "docker version:" >> /home/ec2-user/tool-versions.txt
+          docker --version >> /home/ec2-user/tool-versions.txt 2>&1
+          echo "" >> /home/ec2-user/tool-versions.txt
+          
+          echo "aws cli version (pre-installed):" >> /home/ec2-user/tool-versions.txt
+          aws --version >> /home/ec2-user/tool-versions.txt 2>&1
+          echo "" >> /home/ec2-user/tool-versions.txt
+
+          # Copy cloud-init log to home directory
+          cp /var/log/cloud-init-output.log /home/ec2-user/cloud-init-output.log
+          
+          # Set proper ownership
+          chown ec2-user:ec2-user /home/ec2-user/tool-versions.txt
+          chown ec2-user:ec2-user /home/ec2-user/cloud-init-output.log
+
+# ------------------------------------------------------------#
+# Application Load Balancer
+# ------------------------------------------------------------#
+  ApplicationLoadBalancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Name: !Sub ${System}-alb
+      Type: application
+      Scheme: internet-facing
+      IpAddressType: ipv4
+      Subnets:
+        - !Ref PublicSubnet1
+        - !Ref PublicSubnet2
+      SecurityGroups:
+        - !Ref ALBSecurityGroup
+
+  TargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: !Sub ${System}-tg
+      Port: 8501
+      Protocol: HTTP
+      TargetType: ip
+      VpcId: !Ref VPC
+
+  ALBListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      DefaultActions:
+        - Type: forward
+          TargetGroupArn: !Ref TargetGroup
+      LoadBalancerArn: !Ref ApplicationLoadBalancer
+      Port: 80
+      Protocol: HTTP

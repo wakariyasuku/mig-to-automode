@@ -1,0 +1,42 @@
+apiVersion: eksctl.io/v1alpha5
+kind: ClusterConfig
+
+metadata:
+  name: test-eks-cluster
+  region: us-west-2
+  version: "1.33"
+
+vpc:
+  id: "vpc-id"
+  # fill out the vpc-id
+  controlPlaneSecurityGroupIDs:
+    - "sg-id"
+  # fill out the controle plane sd to access to the api server when the cluster is created
+  subnets:
+    private:
+      us-west-2a:
+          id: "subnet-id"
+      us-west-2b:
+          id: "subnet-id"
+          # fill out the subnet id
+          
+  clusterEndpoints:
+    privateAccess: true
+    publicAccess: false
+
+managedNodeGroups:
+  - name: test-ng-amazon-linux-2023
+    instanceType: m5.large
+    amiFamily: AmazonLinux2023
+    minSize: 2
+    desiredCapacity: 2
+    maxSize: 3
+    volumeSize: 30
+    volumeType: gp3
+    volumeEncrypted: true
+    privateNetworking: true
+
+cloudWatch:
+  clusterLogging:
+    enableTypes: ["api", "authenticator", "audit", "controllerManager", "scheduler"]
+    logRetentionInDays: 30

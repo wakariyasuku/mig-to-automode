@@ -1,0 +1,39 @@
+apiVersion: eksctl.io/v1alpha5
+kind: ClusterConfig
+
+metadata:
+  name: test-usw2-eks-cluster
+  region: us-west-2
+  version: "1.33"
+
+iam:
+  withOIDC: true
+  # required for karpenter
+
+autoModeConfig:
+  enabled: true
+  # nodePools: []
+  # if you need to create your own NodePool, uncomment above so that default NodePool will not prioritized.
+
+vpc:
+  id: "vpc-id"
+  # fill out the vpc-id
+  controlPlaneSecurityGroupIDs:
+    - "sg-id"
+  # fill out the controle plane sd to access to the api server when the cluster is created
+  subnets:
+    private:
+      us-west-2a:
+          id: "subnet-id"
+      us-west-2b:
+          id: "subnet-id"
+          # fill out the subnet id
+          
+  clusterEndpoints:
+    privateAccess: true
+    publicAccess: false
+
+cloudWatch:
+  clusterLogging:
+    enableTypes: ["api", "authenticator", "audit", "controllerManager", "scheduler"]
+    logRetentionInDays: 30

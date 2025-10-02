@@ -1,0 +1,11 @@
+apiVersion: eks.amazonaws.com/v1
+kind: TargetGroupBinding
+metadata:
+  name: streamlit-app-tgb
+  namespace: demo-app
+spec:
+  targetType: ip
+  serviceRef:
+    name: streamlit-app-service
+    port: 80
+  targetGroupARN: TARGET_GROUP_ARN_PLACEHOLDER
